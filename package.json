@@ -4,7 +4,8 @@
   "description": "Pocket IDE for Node.js",
   "scripts": {
     ":w": "pnpm --filter web",
-    ":e": "pnpm --filter edge"
+    ":e": "pnpm --filter edge",
+    "check": "biome check --write"
   },
   "keywords": [],
   "author": "luth",
