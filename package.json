@@ -1,0 +1,17 @@
+{
+  "name": "node-inhand",
+  "version": "0.1.0",
+  "description": "Pocket IDE for Node.js",
+  "scripts": {
+    ":w": "pnpm --filter web",
+    ":e": "pnpm --filter edge"
+  },
+  "keywords": [],
+  "author": "luth",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.4",
+    "typescript": "^7.0.2"
+  }
+}
