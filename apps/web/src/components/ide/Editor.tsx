@@ -5,10 +5,11 @@ import CodeMirror, {
 } from '@uiw/react-codemirror';
 import type { WebContainer } from '@webcontainer/api';
 import { languageServer } from 'codemirror-languageserver';
-import { useEffect, useRef, useState } from 'react';
-
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { WebContainerLSPTransport } from '@/lib/lsp-bridge';
+import { javascript } from '@codemirror/lang-javascript';
+import { autocompletion, closeBrackets } from '@codemirror/autocomplete';
 
 interface EditorProps {
   container: WebContainer;
@@ -94,6 +95,13 @@ export function Editor({ container, filepath }: EditorProps) {
     }
   };
 
+  const isTypeScript = filepath.endsWith('.ts') || filepath.endsWith('.tsx');
+  const hasJsx = filepath.endsWith('.tsx') || filepath.endsWith('.jsx');
+  const langExt = useMemo(
+    () => javascript({ typescript: isTypeScript || true, jsx: hasJsx }),
+    [isTypeScript, hasJsx],
+  );
+
   return (
     <div className="flex flex-col h-full relative overflow-hidden bg-[#1e1e1e]">
       {/* Virtual Input Bar */}
@@ -122,12 +130,11 @@ export function Editor({ container, filepath }: EditorProps) {
           theme={vscodeDark}
           extensions={[
             // TypeScript & JSX/TSX のシンタックスハイライトと基本解析
-            javascript({ jsx: true, typescript: true }),
+            langExt,
             // オートコンプリート（変数名やスニペット）
             autocompletion(),
-            // 括弧の自動補完とハイライト
+            // 括弧の自動補完
             closeBrackets(),
-            bracketMatching(),
             ...(lspExtension ? [lspExtension] : []), // LSP拡張を動的に追加
           ]}
           onChange={(value) => {
