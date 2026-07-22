@@ -5,7 +5,14 @@
   "scripts": {
     ":w": "pnpm --filter web",
     ":e": "pnpm --filter edge",
-    "check": "biome check --write"
+    "dev": "pnpm --filter \"*\" --parallel dev",
+    "build": "pnpm --filter \"*\" build",
+    "test": "pnpm --filter \"*\" test",
+    "tsc": "pnpm --filter \"*\" tsc",
+    "check": "biome check --write",
+    "deploy:edge": "pnpm --filter edge deploy",
+    "deploy:web": "pnpm --filter web deploy",
+    "deploy": "pnpm deploy:edge && pnpm deploy:web"
   },
   "keywords": [],
   "author": "luth",

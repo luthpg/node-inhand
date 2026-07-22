@@ -1,0 +1,175 @@
+openapi: 3.0.3
+info:
+  title: Edge Sync API
+  description: Cloudflare Workers API for Web IDE Multi-Project Snapshot Sync & Management
+  version: 1.1.0
+servers:
+  - url: http://localhost:8787
+    description: Local Cloudflare Worker API Endpoint
+
+paths:
+  /api/projects:
+    get:
+      summary: List all saved projects
+      description: Retrieves a summary list of all project snapshots stored in the cloud.
+      operationId: listProjects
+      responses:
+        '200':
+          description: List of saved projects retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - projects
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  projects:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProjectSummary'
+
+  /api/sync:
+    post:
+      summary: Push project snapshot
+      description: Uploads or updates a WebContainer virtual file system snapshot in cloud storage.
+      operationId: pushSnapshot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectSnapshot'
+      responses:
+        '200':
+          description: Snapshot synchronized successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicResponse'
+        '400':
+          description: Invalid request body or missing projectId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicResponse'
+
+  /api/sync/{projectId}:
+    get:
+      summary: Pull project snapshot
+      description: Retrieves the saved virtual file system snapshot for the specified project.
+      operationId: pullSnapshot
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The unique identifier of the project.
+      responses:
+        '200':
+          description: Project snapshot retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSnapshot'
+        '404':
+          description: Snapshot not found for the given project ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BasicResponse'
+
+    delete:
+      summary: Delete project snapshot
+      description: Removes a saved project snapshot from cloud storage.
+      operationId: deleteSnapshot
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The unique identifier of the project to delete.
+      responses:
+        '200':
+          description: Project deleted status returned
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+
+components:
+  schemas:
+    BasicResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: "Operation completed"
+
+    ProjectSummary:
+      type: object
+      required:
+        - projectId
+        - projectName
+        - updatedAt
+      properties:
+        projectId:
+          type: string
+          example: "proj-m3x2a8k-9f1a"
+        projectName:
+          type: string
+          example: "express-starter"
+        updatedAt:
+          type: integer
+          format: int64
+          description: UNIX timestamp in milliseconds (Date.now())
+          example: 1774147200000
+
+    ProjectSnapshot:
+      type: object
+      required:
+        - projectId
+        - files
+        - updatedAt
+      properties:
+        projectId:
+          type: string
+          example: "proj-m3x2a8k-9f1a"
+        projectName:
+          type: string
+          example: "express-starter"
+        files:
+          type: object
+          description: Key-value map of absolute file path to text content
+          additionalProperties:
+            type: string
+          example:
+            "/src/index.ts": "console.log('Hello World');"
+            "/package.json": "{\n  \"name\": \"express-starter\"\n}"
+        updatedAt:
+          type: integer
+          format: int64
+          description: UNIX timestamp in milliseconds (Date.now())
+          example: 1774147200000
