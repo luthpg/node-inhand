@@ -5,10 +5,9 @@
   "compatibility_date": "2026-07-21",
   "d1_databases": [
     {
-      "binding": "DB",
+      "binding": "node_inhand_db",
       "database_name": "node-inhand-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
-      "migrations_dir": "migrations"
+      "database_id": "24ae2cdb-e8f7-4ba5-9f9b-e41e9ce2a723"
     }
   ]
 }
