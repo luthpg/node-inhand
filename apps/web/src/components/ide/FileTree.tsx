@@ -1,339 +1,300 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
-import type { WebContainer, DirectoryEntry } from '@webcontainer/api';
+import type { WebContainer } from '@webcontainer/api';
 import {
-  ChevronRight,
   ChevronDown,
-  FileText,
+  ChevronRight,
+  Edit2,
+  File as FileIcon,
+  FilePlus,
   Folder,
   FolderOpen,
-  RefreshCw,
-  FileCode,
+  FolderPlus,
+  Plus,
+  Trash2,
 } from 'lucide-react';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
-
-// 無視するディレクトリ/ファイル一覧 (パフォーマンス対策)
-const IGNORE_PATTERNS = new Set([
-  'node_modules',
-  '.git',
-  '.DS_Store',
-  'dist',
-  'build',
-  '.next',
-]);
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 interface FileNode {
   name: string;
   path: string;
   isDirectory: boolean;
+  children?: FileNode[];
 }
 
 interface FileTreeProps {
   container: WebContainer;
-  onFileSelect: (filepath: string) => void;
-  activeFile?: string | null;
+  onFileSelect: (path: string) => void;
 }
 
-export function FileTree({
-  container,
-  onFileSelect,
-  activeFile,
-}: FileTreeProps) {
-  const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+// 無視するディレクトリ（パフォーマンス対策）
+const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist']);
 
-  // ツリー全体の手動/自動再読み込みトリガー
-  const refreshTree = useCallback(() => {
-    setRefreshTrigger((prev) => prev + 1);
-  }, []);
-
-  // WebContainer VFS の変更監視 (Bash コンテナでのファイル操作と連動)
-  useEffect(() => {
-    let watcher: any = null;
-
-    try {
-      // ルートディレクトリ配下の変更を再帰的に監視
-      watcher = container.fs.watch(
-        '/',
-        { recursive: true },
-        (_event, _filename) => {
-          // bash コマンド(npm install 等)で大量のファイル変更イベントが連続発生するため Debounce
-          if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-
-          debounceTimerRef.current = setTimeout(() => {
-            refreshTree();
-          }, 300); // 300ms 以内の連続変更を1回にまとめる
-        },
-      );
-    } catch (err) {
-      console.warn(
-        'FS Watch is not fully supported or failed to initialize:',
-        err,
-      );
-    }
-
-    return () => {
-      if (watcher) watcher.close();
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-    };
-  }, [container, refreshTree]);
-
-  return (
-    <div className="flex flex-col h-full bg-sidebar text-sidebar-foreground select-none">
-      {/* ツールバー */}
-      <div className="flex items-center justify-between px-3 py-2 border-b text-xs font-medium text-muted-foreground">
-        <span>PROJECT EXPLORER</span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          onClick={refreshTree}
-          title="Refresh Explorer"
-          className="h-6 w-6"
-        >
-          <RefreshCw className="size-3.5" />
-        </Button>
-      </div>
-
-      {/* ディレクトリツリー表示領域 */}
-      <ScrollArea className="flex-1 p-1">
-        <DirectoryNode
-          container={container}
-          dirPath=""
-          level={0}
-          onFileSelect={onFileSelect}
-          activeFile={activeFile}
-          refreshTrigger={refreshTrigger}
-        />
-      </ScrollArea>
-    </div>
+export function FileTree({ container, onFileSelect }: FileTreeProps) {
+  const [treeData, setTreeData] = useState<FileNode[]>([]);
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(
+    new Set(['/']),
   );
-}
 
-// ----------------------------------------------------------------------
-// ディレクトリ階層ごとの再帰コンポーネント
-// ----------------------------------------------------------------------
-
-interface DirectoryNodeProps {
-  container: WebContainer;
-  dirPath: string; // 例: "", "src", "src/components"
-  level: number;
-  onFileSelect: (filepath: string) => void;
-  activeFile?: string | null;
-  refreshTrigger: number;
-}
-
-function DirectoryNode({
-  container,
-  dirPath,
-  level,
-  onFileSelect,
-  activeFile,
-  refreshTrigger,
-}: DirectoryNodeProps) {
-  const [entries, setEntries] = useState<FileNode[]>([]);
-  const [isOpen, setIsOpen] = useState(level === 0); // ルート階層は初期展開
-  const [isLoading, setIsLoading] = useState(false);
-
-  // 指定ディレクトリのファイル一覧を取得
-  const fetchDirectory = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const readPath = dirPath === '' ? '.' : dirPath;
-      // withFileTypes: true で DirectoryEntry[] を取得
-      const rawEntries = (await container.fs.readdir(readPath, {
-        withFileTypes: true,
-      })) as DirectoryEntry[];
-
-      const formatted: FileNode[] = rawEntries
-        .filter((entry) => !IGNORE_PATTERNS.has(entry.name))
-        .map((entry) => ({
-          name: entry.name,
-          path: dirPath ? `${dirPath}/${entry.name}` : entry.name,
-          isDirectory: entry.isDirectory(),
-        }))
-        // ディレクトリ優先、その後アルファベット順でソート
-        .sort((a, b) => {
-          if (a.isDirectory === b.isDirectory) {
-            return a.name.localeCompare(b.name);
-          }
-          return a.isDirectory ? -1 : 1;
+  // 1. ツリーの再帰的読み込みロジック
+  const readDirRecursive = useCallback(
+    async (dirPath: string): Promise<FileNode[]> => {
+      try {
+        const entries = await container.fs.readdir(dirPath, {
+          withFileTypes: true,
         });
+        const nodes: FileNode[] = [];
 
-      setEntries(formatted);
-    } catch (err) {
-      console.error(`Failed to read directory: /${dirPath}`, err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [container, dirPath]);
+        for (const entry of entries) {
+          if (IGNORE_DIRS.has(entry.name)) continue;
 
-  // フォルダ展開時、または親の refreshTrigger 変更時に再読み込み
-  useEffect(() => {
-    if (isOpen || level === 0) {
-      fetchDirectory();
-    }
-  }, [isOpen, refreshTrigger, fetchDirectory, level]);
+          const fullPath =
+            dirPath === '/' ? `/${entry.name}` : `${dirPath}/${entry.name}`;
+          const isDirectory = entry.isDirectory();
 
-  // ルートディレクトリ自体の親ヘッダーは描画せず、子要素のみ描画
-  if (level === 0) {
-    return (
-      <div className="space-y-0.5">
-        {entries.map((node) => (
-          <TreeNodeItem
-            key={node.path}
-            node={node}
-            container={container}
-            level={level}
-            onFileSelect={onFileSelect}
-            activeFile={activeFile}
-            refreshTrigger={refreshTrigger}
-          />
-        ))}
-      </div>
-    );
-  }
+          const node: FileNode = {
+            name: entry.name,
+            path: fullPath,
+            isDirectory,
+          };
 
-  return null;
-}
+          if (isDirectory && expandedPaths.has(fullPath)) {
+            node.children = await readDirRecursive(fullPath);
+          }
+          nodes.push(node);
+        }
 
-// ----------------------------------------------------------------------
-// 個別のノード (ファイル または フォルダ) コンポーネント
-// ----------------------------------------------------------------------
-
-interface TreeNodeItemProps {
-  node: FileNode;
-  container: WebContainer;
-  level: number;
-  onFileSelect: (filepath: string) => void;
-  activeFile?: string | null;
-  refreshTrigger: number;
-}
-
-function TreeNodeItem({
-  node,
-  container,
-  level,
-  onFileSelect,
-  activeFile,
-  refreshTrigger,
-}: TreeNodeItemProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [children, setChildren] = useState<FileNode[]>([]);
-  const isSelected = activeFile === node.path;
-
-  // フォルダ内の子要素を読み込み
-  const fetchChildren = useCallback(async () => {
-    try {
-      const rawEntries = (await container.fs.readdir(node.path, {
-        withFileTypes: true,
-      })) as DirectoryEntry[];
-      const formatted: FileNode[] = rawEntries
-        .filter((entry) => !IGNORE_PATTERNS.has(entry.name))
-        .map((entry) => ({
-          name: entry.name,
-          path: `${node.path}/${entry.name}`,
-          isDirectory: entry.isDirectory(),
-        }))
-        .sort((a, b) => {
+        // フォルダを上に、ファイルを下にソート
+        return nodes.sort((a, b) => {
           if (a.isDirectory === b.isDirectory)
             return a.name.localeCompare(b.name);
           return a.isDirectory ? -1 : 1;
         });
+      } catch (error) {
+        console.error(`Failed to read directory: ${dirPath}`, error);
+        return [];
+      }
+    },
+    [container, expandedPaths],
+  );
 
-      setChildren(formatted);
-    } catch (err) {
-      console.error(`Failed to read folder: ${node.path}`, err);
-    }
-  }, [container, node.path]);
+  const refreshTree = useCallback(async () => {
+    const newTree = await readDirRecursive('/');
+    setTreeData(newTree);
+  }, [readDirRecursive]);
 
+  // 2. fs.watch による自動更新（デバウンス付き）
   useEffect(() => {
-    if (node.isDirectory && isOpen) {
-      fetchChildren();
-    }
-  }, [isOpen, refreshTrigger, fetchChildren, node.isDirectory]);
+    refreshTree();
 
-  // アイコン判定 helper
-  const getFileIcon = (filename: string) => {
-    if (
-      filename.endsWith('.ts') ||
-      filename.endsWith('.tsx') ||
-      filename.endsWith('.js') ||
-      filename.endsWith('.jsx')
-    ) {
-      return <FileCode className="size-4 shrink-0 text-blue-400" />;
-    }
-    if (filename.endsWith('.json')) {
-      return <FileText className="size-4 shrink-0 text-yellow-400" />;
-    }
-    return <FileText className="size-4 shrink-0 text-muted-foreground" />;
+    let debounceTimer: ReturnType<typeof setTimeout>;
+    let watcher: any;
+
+    const setupWatcher = async () => {
+      try {
+        watcher = container.fs.watch(
+          '/',
+          { recursive: true },
+          (event, filename) => {
+            // 無視リストのファイル変更はトリガーしない
+            if (
+              filename &&
+              Array.from(IGNORE_DIRS).some((dir) => filename.startsWith(dir))
+            )
+              return;
+
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+              refreshTree();
+            }, 300); // 300msのデバウンスで複数ファイルの一括更新をまとめる
+          },
+        );
+      } catch (error) {
+        console.error('Failed to setup fs.watch', error);
+      }
+    };
+
+    setupWatcher();
+
+    return () => {
+      clearTimeout(debounceTimer);
+      if (watcher) watcher.close();
+    };
+  }, [container, refreshTree]);
+
+  // 3. ファイル/フォルダの操作系
+  const handleToggleExpand = (path: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setExpandedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
   };
 
-  const handleClick = () => {
-    if (node.isDirectory) {
-      setIsOpen((prev) => !prev);
-    } else {
-      onFileSelect(node.path);
+  const handleCreateFile = async (
+    dirPath: string,
+    isDir: boolean,
+    e: React.MouseEvent,
+  ) => {
+    e.stopPropagation();
+    const name = window.prompt(
+      `New ${isDir ? 'folder' : 'file'} name in ${dirPath}:`,
+    );
+    if (!name) return;
+
+    const targetPath = dirPath === '/' ? `/${name}` : `${dirPath}/${name}`;
+    try {
+      if (isDir) {
+        await container.fs.mkdir(targetPath);
+      } else {
+        await container.fs.writeFile(targetPath, '');
+        onFileSelect(targetPath); // 作成したら即座に開く
+      }
+      setExpandedPaths((prev) => new Set(prev).add(dirPath)); // 親フォルダを展開
+    } catch (error) {
+      alert(`Failed to create: ${error}`);
     }
   };
 
-  // インデントの余白計算 (モバイルのタップ精度を考慮し最低高さを 32px に設定)
-  const paddingLeft = `${level * 12 + 8}px`;
+  const handleDelete = async (path: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!window.confirm(`Are you sure you want to delete ${path}?`)) return;
+    try {
+      await container.fs.rm(path, { recursive: true });
+    } catch (error) {
+      alert(`Failed to delete: ${error}`);
+    }
+  };
+
+  const handleRename = async (
+    oldPath: string,
+    currentName: string,
+    e: React.MouseEvent,
+  ) => {
+    e.stopPropagation();
+    const newName = window.prompt('Enter new name:', currentName);
+    if (!newName || newName === currentName) return;
+
+    const parentDir = oldPath.substring(0, oldPath.lastIndexOf('/')) || '/';
+    const newPath =
+      parentDir === '/' ? `/${newName}` : `${parentDir}/${newName}`;
+    try {
+      await container.fs.rename(oldPath, newPath);
+    } catch (error) {
+      alert(`Failed to rename: ${error}`);
+    }
+  };
+
+  // 再帰的レンダリング用コンポーネント
+  const renderNode = (node: FileNode, depth: number = 0) => {
+    const isExpanded = expandedPaths.has(node.path);
+    const paddingLeft = `${depth * 12 + 8}px`;
+
+    return (
+      <div key={node.path}>
+        <div
+          className="group flex items-center justify-between py-1 hover:bg-accent/50 cursor-pointer text-sm text-muted-foreground hover:text-foreground"
+          style={{ paddingLeft }}
+          onClick={(e) => {
+            if (node.isDirectory) handleToggleExpand(node.path, e);
+            else onFileSelect(node.path);
+          }}
+        >
+          <div className="flex items-center gap-1.5 overflow-hidden">
+            {
+              node.isDirectory ? (
+                isExpanded ? (
+                  <ChevronDown size={14} />
+                ) : (
+                  <ChevronRight size={14} />
+                )
+              ) : (
+                <span className="w-[14px]" />
+              ) /* alignment spacer */
+            }
+
+            {node.isDirectory ? (
+              isExpanded ? (
+                <FolderOpen size={14} className="text-blue-400" />
+              ) : (
+                <Folder size={14} className="text-blue-400" />
+              )
+            ) : (
+              <FileIcon size={14} className="text-gray-400" />
+            )}
+
+            <span className="truncate select-none">{node.name}</span>
+          </div>
+
+          {/* ホバー時のみ表示されるアクションメニュー */}
+          <div className="hidden group-hover:flex items-center gap-1 pr-2">
+            {node.isDirectory && (
+              <>
+                <button
+                  onClick={(e) => handleCreateFile(node.path, false, e)}
+                  title="New File"
+                  className="hover:text-blue-400"
+                >
+                  <FilePlus size={12} />
+                </button>
+                <button
+                  onClick={(e) => handleCreateFile(node.path, true, e)}
+                  title="New Folder"
+                  className="hover:text-blue-400"
+                >
+                  <FolderPlus size={12} />
+                </button>
+              </>
+            )}
+            <button
+              onClick={(e) => handleRename(node.path, node.name, e)}
+              title="Rename"
+              className="hover:text-yellow-400"
+            >
+              <Edit2 size={12} />
+            </button>
+            <button
+              onClick={(e) => handleDelete(node.path, e)}
+              title="Delete"
+              className="hover:text-red-400"
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
+        </div>
+
+        {/* 子要素のレンダリング */}
+        {node.isDirectory && isExpanded && node.children && (
+          <div>
+            {node.children.map((child) => renderNode(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div>
-      <div
-        onClick={handleClick}
-        style={{ paddingLeft }}
-        className={cn(
-          'flex items-center gap-1.5 h-8 px-2 text-sm rounded-sm cursor-pointer transition-colors hover:bg-accent/50',
-          isSelected && 'bg-accent text-accent-foreground font-medium',
-        )}
-      >
-        {/* フォルダ矢印 */}
-        {node.isDirectory ? (
-          <span className="size-4 flex items-center justify-center shrink-0 text-muted-foreground">
-            {isOpen ? (
-              <ChevronDown className="size-3.5" />
-            ) : (
-              <ChevronRight className="size-3.5" />
-            )}
-          </span>
-        ) : (
-          <span className="w-3.5 shrink-0" />
-        )}
-
-        {/* アイコン */}
-        {node.isDirectory ? (
-          isOpen ? (
-            <FolderOpen className="size-4 shrink-0 text-amber-500" />
-          ) : (
-            <Folder className="size-4 shrink-0 text-amber-500" />
-          )
-        ) : (
-          getFileIcon(node.name)
-        )}
-
-        {/* ファイル/フォルダ名 */}
-        <span className="truncate font-mono text-xs">{node.name}</span>
-      </div>
-
-      {/* フォルダが開いている場合、子ノードを再帰レンダリング */}
-      {node.isDirectory && isOpen && (
-        <div className="space-y-0.5">
-          {children.map((childNode) => (
-            <TreeNodeItem
-              key={childNode.path}
-              node={childNode}
-              container={container}
-              level={level + 1}
-              onFileSelect={onFileSelect}
-              activeFile={activeFile}
-              refreshTrigger={refreshTrigger}
-            />
-          ))}
+    <div className="h-full w-full bg-background flex flex-col overflow-hidden border-r">
+      <div className="p-2 border-b flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <span>Explorer</span>
+        <div className="flex gap-2">
+          <button
+            onClick={(e) => handleCreateFile('/', false, e)}
+            title="New File"
+          >
+            <FilePlus size={14} />
+          </button>
+          <button
+            onClick={(e) => handleCreateFile('/', true, e)}
+            title="New Folder"
+          >
+            <FolderPlus size={14} />
+          </button>
         </div>
-      )}
+      </div>
+      <div className="flex-1 overflow-y-auto py-2">
+        {treeData.map((node) => renderNode(node))}
+      </div>
     </div>
   );
 }

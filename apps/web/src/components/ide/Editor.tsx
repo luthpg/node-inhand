@@ -1,175 +1,152 @@
-import { vscodeDark } from '@uiw/codemirror-theme-vscode';
-import CodeMirror, {
-  type Extension,
-  type ReactCodeMirrorRef,
-} from '@uiw/react-codemirror';
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { javascript } from '@codemirror/lang-javascript';
+import { json } from '@codemirror/lang-json';
+import { EditorState } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import type { WebContainer } from '@webcontainer/api';
 import { languageServer } from 'codemirror-languageserver';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
+import { useEffect, useRef } from 'react';
 import { WebContainerLSPTransport } from '@/lib/lsp-bridge';
-import { javascript } from '@codemirror/lang-javascript';
-import { autocompletion, closeBrackets } from '@codemirror/autocomplete';
 
 interface EditorProps {
   container: WebContainer;
-  filepath: string;
+  filePath: string;
+  initialContent: string;
 }
 
-export function Editor({ container, filepath }: EditorProps) {
-  const [code, setCode] = useState('');
-  const [lspExtension, setLspExtension] = useState<Extension | null>(null);
-  const editorRef = useRef<ReactCodeMirrorRef>(null);
+// 拡張子から適切な言語拡張を取得するヘルパー
+function getLanguageExtension(path: string) {
+  const ext = path?.split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case 'ts':
+    case 'tsx':
+      return javascript({ typescript: true, jsx: true });
+    case 'js':
+    case 'jsx':
+      return javascript({ jsx: true });
+    case 'json':
+    case 'jsonc':
+      return json();
+    default:
+      return []; // 未対応の言語はプレーンテキストとして扱う
+  }
+}
+
+export function Editor({ container, filePath, initialContent }: EditorProps) {
+  const editorRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
 
   useEffect(() => {
-    // 1. ファイル内容の読み込み (VFS連携のスケルトン)
-    const loadFile = async () => {
-      try {
-        const content = await container.fs.readFile(filepath, 'utf-8');
-        setCode(content);
-      } catch (err) {
-        setCode(`// Failed to load ${filepath}\n`);
+    if (!editorRef.current) return;
+
+    let lspTransport: WebContainerLSPTransport | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout>;
+
+    // 1. WebContainerへのファイル同期（デバウンス処理）
+    const onDocChange = EditorView.updateListener.of((update) => {
+      if (update.docChanged) {
+        const content = update.state.doc.toString();
+
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(async () => {
+          try {
+            // WebContainer側のファイルシステムに書き込む
+            await container.fs.writeFile(filePath, content);
+          } catch (error) {
+            console.error('Failed to save file:', error);
+          }
+        }, 800); // 800msのデバウンス
+      }
+    });
+
+    // 2. LSPトランスポートの初期化（例: TypeScript Language Serverの場合）
+    // 実際にはfilePathの拡張子に応じて起動するLSPプロセスを切り替えるのが理想です
+    const initLSP = async () => {
+      if (filePath?.endsWith('.ts') || filePath?.endsWith('.tsx')) {
+        try {
+          // WebContainer内でLSPプロセスを立ち上げる（※要: コンテナ内でのパッケージインストール）
+          const lspProcess = await container.spawn('npx', [
+            'typescript-language-server',
+            '--stdio',
+          ]);
+          lspTransport = new WebContainerLSPTransport(lspProcess);
+        } catch (error) {
+          console.error('LSPプロセス起動エラー:', error);
+        }
       }
     };
-    loadFile();
 
-    // 2. LSPサーバーの起動と通信設定
-    let transport: WebContainerLSPTransport;
+    // CodeMirrorの初期化を非同期で行うラッパー
+    const mountEditor = async () => {
+      await initLSP();
 
-    const initLSP = async () => {
-      // WebContainer内でLSPを起動 (プロジェクト内にTS/TS-LSPがインストールされている前提)
-      const lspProcess = await container.spawn('npx', [
-        'typescript-language-server',
-        '--stdio',
-      ]);
+      // LSP拡張の生成
+      const lspExtension = lspTransport
+        ? languageServer({
+            // codemirror-languageserverにLSP Bridgeの通信を仲介
+            serverUri: `webcontainer-lsp://${filePath}`, // 識別用のダミーURI
+            rootUri: 'file:///',
+            documentUri: `file:///${filePath}`,
+            languageId: 'typescript',
+            transport: {
+              send(message) {
+                lspTransport?.send(JSON.stringify(message));
+              },
+              onMessage(cb) {
+                if (lspTransport) {
+                  // LSPからメッセージが来た際のパース処理
+                  lspTransport.onmessage = (data) => {
+                    cb(JSON.parse(data));
+                  };
+                }
+              },
+              close() {
+                lspTransport?.close();
+              },
+            },
+          })
+        : [];
 
-      transport = new WebContainerLSPTransport(lspProcess);
-
-      // codemirror-languageserver の初期化
-      const lsExtension = languageServer({
-        // serverUriは内部でWebSocketを生成する仕様だが、
-        // 今回は自作の transport を無理やり割り当てて通信させる
-        serverUri: 'ws://localhost', // ダミーURL
-        rootUri: 'file:///',
-        documentUri: `file:///${filepath}`,
-        languageId:
-          filepath.endsWith('.ts') || filepath.endsWith('.tsx')
-            ? 'typescript'
-            : 'javascript',
-        connection: {
-          // send と onmessage/onclose 等を自作ブリッジに繋ぎ込む
-          send: (msg) => transport.send(JSON.stringify(msg)),
-          onMessage: (cb) => {
-            transport.onmessage = (msg) => cb(JSON.parse(msg));
-          },
-          onClose: (cb) => {
-            transport.onclose = cb;
-          },
-          onError: (cb) => {
-            transport.onerror = cb;
-          },
-        },
+      // 3. CodeMirror Stateの構築
+      const state = EditorState.create({
+        doc: initialContent,
+        extensions: [
+          lineNumbers(),
+          history(),
+          keymap.of([...defaultKeymap, ...historyKeymap]),
+          getLanguageExtension(filePath), // 動的言語モード
+          onDocChange, // ファイル保存連携
+          lspExtension, // LSPによるAutocompletion & Lint
+          // Tailwindと合わせるための簡易ダークテーマ（必要に応じてカスタマイズ）
+          EditorView.theme({
+            '&': { height: '100%', backgroundColor: 'transparent' },
+            '.cm-scroller': { fontFamily: 'monospace' },
+          }),
+        ],
       });
 
-      setLspExtension(lsExtension);
+      // Viewの構築
+      const view = new EditorView({
+        state,
+        parent: editorRef.current!,
+      });
+
+      viewRef.current = view;
     };
 
-    initLSP();
+    mountEditor();
 
+    // クリーンアップ処理
     return () => {
-      transport?.close();
+      clearTimeout(debounceTimer);
+      viewRef.current?.destroy();
+      lspTransport?.close();
     };
-  }, [filepath, container]);
-
-  // Virtual Input Bar用のキー挿入ハンドラ
-  const insertText = (text: string) => {
-    const view = editorRef.current?.view;
-    if (view) {
-      const { state } = view;
-      const selection = state.selection.main;
-      view.dispatch({
-        changes: { from: selection.from, to: selection.to, insert: text },
-        selection: { anchor: selection.from + text.length },
-      });
-      view.focus();
-    }
-  };
-
-  const isTypeScript = filepath.endsWith('.ts') || filepath.endsWith('.tsx');
-  const hasJsx = filepath.endsWith('.tsx') || filepath.endsWith('.jsx');
-  const langExt = useMemo(
-    () => javascript({ typescript: isTypeScript || true, jsx: hasJsx }),
-    [isTypeScript, hasJsx],
-  );
+  }, [container, filePath]); // filePathが変わるたびにエディタを再マウントする設計
 
   return (
-    <div className="flex flex-col h-full relative overflow-hidden bg-[#1e1e1e]">
-      {/* Virtual Input Bar */}
-      <div className="flex-none flex items-center gap-1 overflow-x-auto border-b border-gray-700 bg-[#2d2d2d] p-1 scrollbar-hide z-10 shadow-sm">
-        {['Tab', 'Esc', '{', '}', '[', ']', '(', ')', '<', '>', '/', '=>'].map(
-          (key) => (
-            <Button
-              key={key}
-              variant="secondary"
-              size="sm"
-              onClick={() => insertText(key === 'Tab' ? '\t' : key)}
-              className="shrink-0 h-8 px-3 font-mono text-xs bg-[#3d3d3d] hover:bg-[#4d4d4d] text-gray-200 border-none"
-            >
-              {key}
-            </Button>
-          ),
-        )}
-      </div>
-
-      {/* CodeMirror */}
-      <div className="flex-1 overflow-auto relative">
-        <CodeMirror
-          ref={editorRef}
-          value={code}
-          height="100%"
-          theme={vscodeDark}
-          extensions={[
-            // TypeScript & JSX/TSX のシンタックスハイライトと基本解析
-            langExt,
-            // オートコンプリート（変数名やスニペット）
-            autocompletion(),
-            // 括弧の自動補完
-            closeBrackets(),
-            ...(lspExtension ? [lspExtension] : []), // LSP拡張を動的に追加
-          ]}
-          onChange={(value) => {
-            setCode(value);
-            // TODO: Local VFS (IndexedDB) と Cloudflare API へのバックグラウンド保存トリガー
-          }}
-          className="h-full text-base [&_.cm-scroller]:font-mono"
-          basicSetup={{
-            lineNumbers: true,
-            highlightActiveLineGutter: true,
-            highlightSpecialChars: true,
-            history: true,
-            foldGutter: true,
-            drawSelection: true,
-            dropCursor: true,
-            allowMultipleSelections: true,
-            indentOnInput: true,
-            syntaxHighlighting: true,
-            bracketMatching: true,
-            closeBrackets: true,
-            autocompletion: true,
-            rectangularSelection: true,
-            crosshairCursor: true,
-            highlightActiveLine: true,
-            highlightSelectionMatches: true,
-            closeBracketsKeymap: true,
-            defaultKeymap: true,
-            searchKeymap: true,
-            historyKeymap: true,
-            foldKeymap: true,
-            completionKeymap: true,
-            lintKeymap: true,
-          }}
-        />
-      </div>
+    <div className="h-full w-full bg-background text-foreground overflow-hidden">
+      <div ref={editorRef} className="h-full" />
     </div>
   );
 }
