@@ -4,7 +4,10 @@ import { json } from '@codemirror/lang-json';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import type { WebContainer } from '@webcontainer/api';
-import { languageServer } from 'codemirror-languageserver';
+import {
+  languageServerWithTransport,
+  type Transport,
+} from 'codemirror-languageserver';
 import { useEffect, useRef } from 'react';
 import { WebContainerLSPTransport } from '@/lib/lsp-bridge';
 
@@ -80,30 +83,40 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
     const mountEditor = async () => {
       await initLSP();
 
+      const transport: Transport = {
+        send(message: string) {
+          lspTransport?.send(message);
+        },
+        onMessage(callback: (message: string) => void) {
+          if (lspTransport) {
+            lspTransport.onmessage = (data: string) => {
+              callback(data);
+            };
+          }
+        },
+        onClose(callback: () => void) {
+          if (lspTransport) {
+            lspTransport.onclose = callback;
+          }
+        },
+        onError(callback: (error: Error) => void) {
+          if (lspTransport) {
+            lspTransport.onerror = callback;
+          }
+        },
+        close() {
+          lspTransport?.close();
+        },
+      };
+
       // LSP拡張の生成
       const lspExtension = lspTransport
-        ? languageServer({
-            // codemirror-languageserverにLSP Bridgeの通信を仲介
-            serverUri: `webcontainer-lsp://${filePath}`, // 識別用のダミーURI
+        ? languageServerWithTransport({
             rootUri: 'file:///',
+            workspaceFolders: null,
             documentUri: `file:///${filePath}`,
             languageId: 'typescript',
-            transport: {
-              send(message) {
-                lspTransport?.send(JSON.stringify(message));
-              },
-              onMessage(cb) {
-                if (lspTransport) {
-                  // LSPからメッセージが来た際のパース処理
-                  lspTransport.onmessage = (data) => {
-                    cb(JSON.parse(data));
-                  };
-                }
-              },
-              close() {
-                lspTransport?.close();
-              },
-            },
+            transport,
           })
         : [];
 
@@ -125,10 +138,13 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
         ],
       });
 
+      if (!editorRef.current) return;
+      const containerEl = editorRef.current;
+
       // Viewの構築
       const view = new EditorView({
         state,
-        parent: editorRef.current!,
+        parent: containerEl,
       });
 
       viewRef.current = view;
@@ -142,7 +158,7 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
       viewRef.current?.destroy();
       lspTransport?.close();
     };
-  }, [container, filePath]); // filePathが変わるたびにエディタを再マウントする設計
+  }, [container, filePath, initialContent]); // filePathが変わるたびにエディタを再マウントする設計
 
   return (
     <div className="h-full w-full bg-background text-foreground overflow-hidden">

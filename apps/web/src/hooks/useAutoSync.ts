@@ -1,4 +1,4 @@
-import type { WebContainer } from '@webcontainer/api';
+import type { IFSWatcher, WebContainer } from '@webcontainer/api';
 import { useEffect, useState } from 'react';
 import { syncToCloud } from '@/lib/cloud-sync';
 import { saveVfsToOpfs } from '@/lib/opfs';
@@ -7,15 +7,16 @@ export type SyncState = 'idle' | 'saving' | 'saved' | 'error';
 
 export function useAutoSync(
   container: WebContainer | null,
-  projectId: string = 'default-project',
+  projectId: string | null,
+  projectName: string | null,
 ) {
   const [syncState, setSyncState] = useState<SyncState>('idle');
 
   useEffect(() => {
-    if (!container) return;
+    if (!container || !projectId || !projectName) return;
 
     let debounceTimer: ReturnType<typeof setTimeout>;
-    let watcher: any;
+    let watcher: IFSWatcher;
 
     const triggerSync = () => {
       setSyncState('saving');
@@ -23,32 +24,37 @@ export function useAutoSync(
 
       debounceTimer = setTimeout(async () => {
         try {
-          // 1. OPFS へのローカル高速保存
-          await saveVfsToOpfs(container);
+          // 1. OPFS へのローカル保存
+          await saveVfsToOpfs(container, projectId, projectName);
 
           // 2. Cloudflare Workers へのバックグラウンドクラウド同期
-          await syncToCloud(container, projectId);
+          await syncToCloud(container, projectId, projectName);
 
           setSyncState('saved');
-          // 3秒後にステータスを idle に戻す
           setTimeout(() => setSyncState('idle'), 3000);
         } catch (error) {
           console.error('AutoSync Error:', error);
           setSyncState('error');
         }
-      }, 2000); // 2秒のデバウンス時間
+      }, 2000);
     };
 
     try {
       watcher = container.fs.watch(
         '/',
         { recursive: true },
-        (event, filename) => {
-          if (
-            filename &&
-            (filename.includes('node_modules') || filename.includes('.git'))
-          )
-            return;
+        (_event, filename) => {
+          if (filename) {
+            const filenameStr =
+              typeof filename === 'string'
+                ? filename
+                : new TextDecoder().decode(filename);
+            if (
+              filenameStr.includes('node_modules') ||
+              filenameStr.includes('.git')
+            )
+              return;
+          }
           triggerSync();
         },
       );
@@ -60,7 +66,7 @@ export function useAutoSync(
       clearTimeout(debounceTimer);
       if (watcher) watcher.close();
     };
-  }, [container, projectId]);
+  }, [container, projectId, projectName]);
 
   return { syncState };
 }

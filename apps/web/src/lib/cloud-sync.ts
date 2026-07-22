@@ -6,7 +6,14 @@ const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next']);
 
 export interface ProjectSnapshot {
   projectId: string;
+  projectName?: string;
   files: Record<string, string>; // パス -> テキスト内容
+  updatedAt: number;
+}
+
+export interface CloudProjectSummary {
+  projectId: string;
+  projectName: string;
   updatedAt: number;
 }
 
@@ -16,6 +23,7 @@ export interface ProjectSnapshot {
 async function exportVfsToSnapshot(
   container: WebContainer,
   projectId: string,
+  projectName: string,
 ): Promise<ProjectSnapshot> {
   const files: Record<string, string> = {};
 
@@ -44,7 +52,7 @@ async function exportVfsToSnapshot(
   }
 
   await walk('/');
-  return { projectId, files, updatedAt: Date.now() };
+  return { projectId, projectName, files, updatedAt: Date.now() };
 }
 
 /**
@@ -53,9 +61,14 @@ async function exportVfsToSnapshot(
 export async function syncToCloud(
   container: WebContainer,
   projectId: string,
+  projectName: string,
 ): Promise<boolean> {
   try {
-    const snapshot = await exportVfsToSnapshot(container, projectId);
+    const snapshot = await exportVfsToSnapshot(
+      container,
+      projectId,
+      projectName,
+    );
     const res = await fetch(`${EDGE_API_ENDPOINT}/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -96,6 +109,36 @@ export async function pullFromCloud(
     return true;
   } catch (err) {
     console.error('[CloudSync] Download failed:', err);
+    return false;
+  }
+}
+
+/**
+ * クラウドに保存されている全プロジェクト一覧を取得
+ */
+export async function listCloudProjects(): Promise<CloudProjectSummary[]> {
+  try {
+    const res = await fetch(`${EDGE_API_ENDPOINT}/projects`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data as { projects: CloudProjectSummary[] }).projects ?? [];
+  } catch (err) {
+    console.error('[CloudSync] List projects failed:', err);
+    return [];
+  }
+}
+
+/**
+ * クラウド上の特定プロジェクトを削除
+ */
+export async function deleteCloudProject(projectId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${EDGE_API_ENDPOINT}/sync/${projectId}`, {
+      method: 'DELETE',
+    });
+    return res.ok;
+  } catch (err) {
+    console.error('[CloudSync] Delete project failed:', err);
     return false;
   }
 }

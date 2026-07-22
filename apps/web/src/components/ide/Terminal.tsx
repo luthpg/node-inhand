@@ -1,6 +1,4 @@
-// apps/web/src/components/ide/Terminal.tsx
-
-import type { WebContainer } from '@webcontainer/api';
+import type { WebContainer, WebContainerProcess } from '@webcontainer/api';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { useEffect, useRef } from 'react';
@@ -27,11 +25,20 @@ export function Terminal({ container }: TerminalProps) {
     xterm.open(terminalRef.current);
     fitAddon.fit();
 
-    let shellProcess: any;
+    let shellProcess: WebContainerProcess | undefined;
 
     async function startShell() {
       // WebContainer内のシェルプロセスを起動
-      shellProcess = await container.spawn('jsh');
+      shellProcess = await container.spawn('jsh', {
+        terminal: {
+          cols: xterm.cols,
+          rows: xterm.rows,
+        },
+        env: {
+          HOSTNAME: 'user-workspace',
+          PS1: 'user-workspace:\\w$ ',
+        },
+      });
 
       // シェルの出力をxtermにパイプ
       shellProcess.output.pipeTo(
@@ -46,6 +53,11 @@ export function Terminal({ container }: TerminalProps) {
       const input = shellProcess.input.getWriter();
       xterm.onData((data) => {
         input.write(data);
+      });
+
+      // ターミナルのリサイズをシェルプロセスに同期
+      xterm.onResize(({ cols, rows }) => {
+        shellProcess?.resize({ cols, rows });
       });
     }
 

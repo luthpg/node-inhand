@@ -6,7 +6,7 @@ export class WebContainerLSPTransport {
 
   // クライアント側から登録されるコールバック
   public onmessage: ((data: string) => void) | null = null;
-  public onerror: ((error: any) => void) | null = null;
+  public onerror: ((error: Error) => void) | null = null;
   public onclose: (() => void) | null = null;
 
   constructor(process: WebContainerProcess) {
@@ -47,7 +47,9 @@ export class WebContainerLSPTransport {
         }),
       )
       .catch((err) => {
-        if (this.onerror) this.onerror(err);
+        if (this.onerror) {
+          this.onerror(err instanceof Error ? err : new Error(String(err)));
+        }
       });
   }
 

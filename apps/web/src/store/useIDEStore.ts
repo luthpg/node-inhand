@@ -9,6 +9,10 @@ interface IDEState {
   status: ContainerStatus;
   errorMessage: string | null;
 
+  // --- アクティブプロジェクト ---
+  currentProjectId: string | null;
+  currentProjectName: string | null;
+
   // --- エディタ・ファイル状態 ---
   openFiles: string[];
   activeFilePath: string | null;
@@ -21,12 +25,14 @@ interface IDEState {
   // --- Actions ---
   setContainer: (container: WebContainer) => void;
   setStatus: (status: ContainerStatus, errorMessage?: string | null) => void;
+  setCurrentProject: (id: string, name: string) => void;
   openFile: (filePath: string) => void;
   closeFile: (filePath: string) => void;
   setActiveFile: (filePath: string | null) => void;
   setProjectLoaded: (loaded: boolean) => void;
   setPreviewUrl: (url: string | null) => void;
   setShowPreview: (show: boolean) => void;
+  resetProject: () => void;
 }
 
 export const useIDEStore = create<IDEState>((set, get) => ({
@@ -34,6 +40,9 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   container: null,
   status: 'idle',
   errorMessage: null,
+
+  currentProjectId: null,
+  currentProjectName: null,
 
   openFiles: [],
   activeFilePath: null,
@@ -45,6 +54,10 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   // WebContainer の設定
   setContainer: (container) => set({ container, status: 'ready' }),
   setStatus: (status, errorMessage = null) => set({ status, errorMessage }),
+
+  // アクティブプロジェクトの設定
+  setCurrentProject: (id, name) =>
+    set({ currentProjectId: id, currentProjectName: name }),
 
   // ファイル操作
   openFile: (filePath) => {
@@ -82,4 +95,16 @@ export const useIDEStore = create<IDEState>((set, get) => ({
   // プレビュー操作（URLが設定された場合は自動的に showPreview を true にする）
   setPreviewUrl: (url) => set({ previewUrl: url, showPreview: !!url }),
   setShowPreview: (show) => set({ showPreview: show }),
+
+  // プロジェクトリセット（破棄・切り替え時）
+  resetProject: () =>
+    set({
+      currentProjectId: null,
+      currentProjectName: null,
+      openFiles: [],
+      activeFilePath: null,
+      isProjectLoaded: false,
+      previewUrl: null,
+      showPreview: false,
+    }),
 }));

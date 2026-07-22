@@ -1,9 +1,9 @@
-import { WebContainer } from '@webcontainer/api';
 import {
   Check,
   Cloud,
   CloudOff,
   FileCode,
+  FolderSync,
   Loader2,
   Play,
   X,
@@ -12,12 +12,15 @@ import { useEffect, useState } from 'react';
 import { Editor } from '@/components/ide/Editor';
 import { FileTree } from '@/components/ide/FileTree';
 import { Preview } from '@/components/ide/Preview';
+import { ProjectActionsModal } from '@/components/ide/ProjectActionsModal';
 import { ProjectInitializer } from '@/components/ide/ProjectInitializer';
 import { Terminal } from '@/components/ide/Terminal';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useAutoSync } from '@/hooks/useAutoSync';
-import { restoreVfsFromOpfs } from '@/lib/opfs';
+import { deleteCloudProject } from '@/lib/cloud-sync';
+import { clearVfs, deleteOpfsProject } from '@/lib/opfs';
+import { getWebContainer } from '@/lib/webcontainer';
 import { useIDEStore } from '@/store/useIDEStore';
 
 export default function App() {
@@ -30,6 +33,8 @@ export default function App() {
     isProjectLoaded,
     previewUrl,
     showPreview,
+    currentProjectId,
+    currentProjectName,
     setContainer,
     setStatus,
     openFile,
@@ -38,40 +43,60 @@ export default function App() {
     setProjectLoaded,
     setPreviewUrl,
     setShowPreview,
+    setCurrentProject,
+    resetProject,
   } = useIDEStore();
 
   const [activeFileContent, setActiveFileContent] = useState<string | null>(
     null,
   );
   const [isLoadingContent, setIsLoadingContent] = useState<boolean>(false);
+  const [isProjectModalOpen, setIsProjectModalOpen] = useState<boolean>(false);
 
-  const { syncState } = useAutoSync(container, 'my-web-ide-project');
+  const { syncState } = useAutoSync(
+    container,
+    currentProjectId,
+    currentProjectName,
+  );
 
-  // WebContainer ブート＆ローカルデータ復元
+  const handleDiscardProject = async () => {
+    if (container) {
+      await clearVfs(container);
+    }
+    if (currentProjectId) {
+      await deleteOpfsProject(currentProjectId);
+      await deleteCloudProject(currentProjectId);
+    }
+    resetProject();
+  };
+
+  const handleSwitchProject = async () => {
+    if (container) {
+      await clearVfs(container);
+    }
+    resetProject();
+  };
+
+  // WebContainer ブート
   useEffect(() => {
     let mounted = true;
     async function boot() {
       try {
         setStatus('booting');
-        const instance = await WebContainer.boot();
+        const instance = await getWebContainer();
         if (!mounted) return;
         setContainer(instance);
-
-        const restored = await restoreVfsFromOpfs(instance);
-        if (restored) {
-          setProjectLoaded(true);
-          openFile('/package.json');
-        }
-      } catch (err: any) {
+      } catch (err) {
         if (!mounted) return;
-        setStatus('error', err.message);
+        console.error(err instanceof Error ? err.stack : err);
+        setStatus('error', (err as Error).message);
       }
     }
     boot();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [setContainer, setStatus]);
 
   // 開発サーバー起動イベントの監視
   useEffect(() => {
@@ -90,13 +115,18 @@ export default function App() {
       setActiveFileContent(null);
       return;
     }
+    const currentContainer = container;
+    const currentPath = activeFilePath;
     let isMounted = true;
     async function loadContent() {
       setIsLoadingContent(true);
       try {
-        const content = await container!.fs.readFile(activeFilePath, 'utf-8');
+        const content = await currentContainer.fs.readFile(
+          currentPath,
+          'utf-8',
+        );
         if (isMounted) setActiveFileContent(content);
-      } catch (err) {
+      } catch {
         if (isMounted) setActiveFileContent('');
       } finally {
         if (isMounted) setIsLoadingContent(false);
@@ -120,6 +150,7 @@ export default function App() {
   }
 
   if (status === 'error') {
+    console.log(errorMessage);
     return (
       <div className="h-screen w-screen flex flex-col items-center justify-center gap-2 bg-background p-4 text-center">
         <p className="text-destructive font-semibold">エラーが発生しました</p>
@@ -134,7 +165,8 @@ export default function App() {
     return (
       <ProjectInitializer
         container={container}
-        onComplete={() => {
+        onComplete={(projectId, projectName) => {
+          setCurrentProject(projectId, projectName);
           setProjectLoaded(true);
           openFile('/package.json');
         }}
@@ -146,8 +178,17 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-background text-foreground overflow-hidden">
       {/* ナビゲーションバー */}
       <header className="h-10 border-b flex items-center justify-between px-4 bg-muted/40 flex-shrink-0">
-        <div className="flex items-center gap-2 font-bold text-sm">
+        <div className="flex items-center gap-3 font-bold text-sm">
           <span>Browser Web IDE</span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 text-xs gap-1.5 font-normal"
+            onClick={() => setIsProjectModalOpen(true)}
+          >
+            <FolderSync className="h-3.5 w-3.5 text-primary" />
+            {currentProjectName || 'プロジェクト'}
+          </Button>
         </div>
 
         {/* 同期ステータスインジケーター */}
@@ -202,9 +243,17 @@ export default function App() {
                 const fileName = filePath.split('/').pop() || filePath;
                 const isActive = filePath === activeFilePath;
                 return (
-                  <div
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
                     key={filePath}
                     onClick={() => setActiveFile(filePath)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        setActiveFile(filePath);
+                      }
+                    }}
                     className={`flex items-center gap-2 px-3 py-1.5 border-r text-xs cursor-pointer select-none h-full transition-colors ${
                       isActive
                         ? 'bg-background text-foreground border-b-2 border-b-primary font-medium'
@@ -224,7 +273,7 @@ export default function App() {
                     >
                       <X className="h-3 w-3" />
                     </Button>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -276,6 +325,14 @@ export default function App() {
       <div className="h-60 border-t flex-shrink-0">
         {container && <Terminal container={container} />}
       </div>
+
+      {/* プロジェクト破棄・切り替え確認モーダル */}
+      <ProjectActionsModal
+        isOpen={isProjectModalOpen}
+        onClose={() => setIsProjectModalOpen(false)}
+        onDiscard={handleDiscardProject}
+        onSwitch={handleSwitchProject}
+      />
     </div>
   );
 }
