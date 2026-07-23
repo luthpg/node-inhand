@@ -159,7 +159,6 @@ export default function App() {
   }
 
   if (status === 'error') {
-    console.log(errorMessage);
     return (
       <div className="h-screen w-screen flex flex-col items-center justify-center gap-2 bg-background p-4 text-center">
         <p className="text-destructive font-semibold">エラーが発生しました</p>

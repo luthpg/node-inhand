@@ -60,8 +60,10 @@ const blankTemplate = {
   'package.json': {
     file: { contents: JSON.stringify({ name: 'blank-project' }, null, 2) },
   },
-  'index.js': {
-    file: { contents: `console.log('Hello World');` },
+  'index.ts': {
+    file: {
+      contents: `const message: string = 'Hello World';\nconsole.log(message);`,
+    },
   },
 };
 

@@ -33,9 +33,16 @@ interface GitStat {
   isDirectory: () => boolean;
   isFile: () => boolean;
   isSymbolicLink: () => boolean;
+  type: string;
   size: number;
   mode: number;
   mtimeMs: number;
+  ctimeMs: number;
+  uid: number;
+  gid: number;
+  ino: number;
+  dev: number;
+  nlink: number;
 }
 
 type FileOptions = string | { encoding?: string } | undefined;
@@ -52,8 +59,11 @@ type LocalBufferEncoding =
   | 'hex';
 
 // isomorphic-git 内部で Node.js の Buffer を使用するためグローバルに注入
-if (typeof globalThis.Buffer === 'undefined') {
-  globalThis.Buffer = Buffer;
+if (
+  typeof (globalThis as unknown as { Buffer: typeof Buffer }).Buffer ===
+  'undefined'
+) {
+  (globalThis as unknown as { Buffer: typeof Buffer }).Buffer = Buffer;
 }
 
 // パスの先頭にある `/` や `./` を正しく除去して WebContainer 互換にするヘルパー
@@ -132,7 +142,7 @@ function getGitFs(container: WebContainer) {
     }
   };
 
-  const coreMethods: Record<string, any> = {
+  const coreMethods: Record<string, unknown> = {
     readFile: (path: string, opts?: FileOptions) => {
       const target = cleanPath(path);
       if (typeof opts === 'string') {
@@ -184,7 +194,7 @@ function getGitFs(container: WebContainer) {
   };
 
   // Safe Proxy: 未定義プロパティは undefined を返し、機能検知（Feature Detection）を壊さない
-  const createSafeProxy = (targetObj: Record<string, any>) => {
+  const createSafeProxy = (targetObj: Record<string, unknown>) => {
     return new Proxy(targetObj, {
       get(target, prop: string | symbol) {
         if (
@@ -217,13 +227,12 @@ export async function isGitRepository(
   container: WebContainer,
 ): Promise<boolean> {
   try {
-    console.log(await container.fs.readdir('/'));
-    console.log(await container.fs.readFile('.git'));
-    console.log(await container.fs.readdir('.git'));
     await container.fs.readFile('.git/HEAD');
     return true;
   } catch (e) {
-    console.warn(e.stack);
+    if (e instanceof Error) {
+      console.warn(e.stack);
+    }
     return false;
   }
 }

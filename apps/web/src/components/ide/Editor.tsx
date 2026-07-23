@@ -1,14 +1,20 @@
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { css } from '@codemirror/lang-css';
+import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
+import {
+  defaultHighlightStyle,
+  syntaxHighlighting,
+} from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
-import { EditorView, keymap, lineNumbers } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 import type { WebContainer } from '@webcontainer/api';
+import { basicSetup } from 'codemirror';
 import {
   languageServerWithTransport,
   type Transport,
 } from 'codemirror-languageserver';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { WebContainerLSPTransport } from '@/lib/lsp-bridge';
 
 interface EditorProps {
@@ -30,6 +36,10 @@ function getLanguageExtension(path: string) {
     case 'json':
     case 'jsonc':
       return json();
+    case 'html':
+      return html();
+    case 'css':
+      return css();
     default:
       return []; // 未対応の言語はプレーンテキストとして扱う
   }
@@ -38,11 +48,12 @@ function getLanguageExtension(path: string) {
 export function Editor({ container, filePath, initialContent }: EditorProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const [lspTransport, setLspTransport] =
+    useState<WebContainerLSPTransport | null>(null);
 
   useEffect(() => {
     if (!editorRef.current) return;
 
-    let lspTransport: WebContainerLSPTransport | null = null;
     let debounceTimer: ReturnType<typeof setTimeout>;
 
     // 1. WebContainerへのファイル同期（デバウンス処理）
@@ -58,21 +69,25 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
           } catch (error) {
             console.error('Failed to save file:', error);
           }
-        }, 800); // 800msのデバウンス
+        }, 800);
       }
     });
 
-    // 2. LSPトランスポートの初期化（例: TypeScript Language Serverの場合）
-    // 実際にはfilePathの拡張子に応じて起動するLSPプロセスを切り替えるのが理想です
     const initLSP = async () => {
-      if (filePath?.endsWith('.ts') || filePath?.endsWith('.tsx')) {
+      if (
+        lspTransport == null &&
+        (filePath?.endsWith('.ts') || filePath?.endsWith('.tsx'))
+      ) {
         try {
-          // WebContainer内でLSPプロセスを立ち上げる（※要: コンテナ内でのパッケージインストール）
+          // WebContainer内でLSPプロセスを立ち上げる
           const lspProcess = await container.spawn('npx', [
+            '--yes',
             'typescript-language-server',
             '--stdio',
           ]);
-          lspTransport = new WebContainerLSPTransport(lspProcess);
+          const transport = new WebContainerLSPTransport(lspProcess);
+          setLspTransport(transport);
+          console.log('LSPプロセス起動成功');
         } catch (error) {
           console.error('LSPプロセス起動エラー:', error);
         }
@@ -114,7 +129,7 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
         ? languageServerWithTransport({
             rootUri: 'file:///',
             workspaceFolders: null,
-            documentUri: `file:///${filePath}`,
+            documentUri: `file:///${filePath.startsWith('/') ? filePath : `/${filePath}`}`,
             languageId: 'typescript',
             transport,
           })
@@ -124,10 +139,9 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
       const state = EditorState.create({
         doc: initialContent,
         extensions: [
-          lineNumbers(),
-          history(),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          basicSetup,
           getLanguageExtension(filePath), // 動的言語モード
+          syntaxHighlighting(defaultHighlightStyle), // 構文ハイライト用スタイルの適用
           onDocChange, // ファイル保存連携
           lspExtension, // LSPによるAutocompletion & Lint
           // Tailwindと合わせるための簡易ダークテーマ（必要に応じてカスタマイズ）
@@ -139,12 +153,11 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
       });
 
       if (!editorRef.current) return;
-      const containerEl = editorRef.current;
 
       // Viewの構築
       const view = new EditorView({
         state,
-        parent: containerEl,
+        parent: editorRef.current,
       });
 
       viewRef.current = view;
@@ -158,7 +171,7 @@ export function Editor({ container, filePath, initialContent }: EditorProps) {
       viewRef.current?.destroy();
       lspTransport?.close();
     };
-  }, [container, filePath, initialContent]); // filePathが変わるたびにエディタを再マウントする設計
+  }, [container, filePath, initialContent, lspTransport]); // filePathが変わるたびにエディタを再マウントする設計
 
   return (
     <div className="h-full w-full bg-background text-foreground overflow-hidden">

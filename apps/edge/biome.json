@@ -8,6 +8,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "ignoreUnknown": false
+    "ignoreUnknown": false,
+    "includes": ["**/*", "!worker-configuration.d.ts"]
   }
 }
