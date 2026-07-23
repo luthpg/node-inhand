@@ -72,9 +72,10 @@ export function GitPanel({ container }: GitPanelProps) {
     }
   }, [container, activeTab]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: <explanation>
   useEffect(() => {
     refreshStatus();
-  }, [refreshStatus]);
+  }, []);
 
   const handleInit = async () => {
     setIsLoading(true);
@@ -83,7 +84,7 @@ export function GitPanel({ container }: GitPanelProps) {
       setIsInitialized(true);
       await refreshStatus();
     } catch (err) {
-      window.alert(err.message + ' ' + err.stack);
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Git init failed:', err);
     } finally {
       setIsLoading(false);
@@ -96,6 +97,7 @@ export function GitPanel({ container }: GitPanelProps) {
       await stageFile(container, filepath);
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Stage failed:', err);
     } finally {
       setIsLoading(false);
@@ -109,6 +111,7 @@ export function GitPanel({ container }: GitPanelProps) {
       await stageAll(container, fileStatuses);
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Stage all failed:', err);
     } finally {
       setIsLoading(false);
@@ -121,6 +124,7 @@ export function GitPanel({ container }: GitPanelProps) {
       await resetFile(container, filepath);
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Reset file failed:', err);
     } finally {
       setIsLoading(false);
@@ -134,6 +138,7 @@ export function GitPanel({ container }: GitPanelProps) {
       await resetAll(container);
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Reset all failed:', err);
     } finally {
       setIsLoading(false);
@@ -149,6 +154,7 @@ export function GitPanel({ container }: GitPanelProps) {
       setCommitMessage('');
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Commit failed:', err);
     } finally {
       setIsLoading(false);
@@ -162,6 +168,7 @@ export function GitPanel({ container }: GitPanelProps) {
       await fetchRepository(container, { url: remoteUrl, token: remoteToken });
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Fetch failed:', err);
     } finally {
       setIsLoading(false);
@@ -175,6 +182,7 @@ export function GitPanel({ container }: GitPanelProps) {
       await pullRepository(container, { url: remoteUrl, token: remoteToken });
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Pull failed:', err);
     } finally {
       setIsLoading(false);
@@ -188,6 +196,7 @@ export function GitPanel({ container }: GitPanelProps) {
       await pushRepository(container, { url: remoteUrl, token: remoteToken });
       await refreshStatus();
     } catch (err) {
+      window.alert(`${err.message} ${err.stack}`);
       console.error('Push failed:', err);
     } finally {
       setIsLoading(false);

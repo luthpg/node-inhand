@@ -2,7 +2,7 @@ import type { WebContainer } from '@webcontainer/api';
 
 const EDGE_API_ENDPOINT =
   import.meta.env.VITE_EDGE_API_URL || 'http://localhost:8787/api';
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next']);
+const IGNORE_DIRS = new Set(['node_modules', 'dist', '.next']);
 
 export interface ProjectSnapshot {
   projectId: string;

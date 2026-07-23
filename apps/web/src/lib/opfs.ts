@@ -8,7 +8,7 @@ declare global {
   }
 }
 
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next']);
+const IGNORE_DIRS = new Set(['node_modules', 'dist', '.next']);
 const PROJECTS_DIR = 'projects';
 const META_FILE = '_meta.json';
 

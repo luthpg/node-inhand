@@ -23,7 +23,7 @@ interface FileTreeProps {
   onFileSelect: (filePath: string) => void;
 }
 
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.next']);
+const IGNORE_DIRS = new Set(['node_modules', '.git']);
 
 export function FileTree({ container, onFileSelect }: FileTreeProps) {
   const [tree, setTree] = useState<FileNode[]>([]);

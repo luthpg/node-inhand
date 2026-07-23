@@ -1,4 +1,5 @@
 import type { WebContainer } from '@webcontainer/api';
+import { Buffer } from 'buffer';
 import git from 'isomorphic-git';
 import http from 'isomorphic-git/http/web';
 
@@ -49,6 +50,11 @@ type LocalBufferEncoding =
   | 'latin1'
   | 'binary'
   | 'hex';
+
+// isomorphic-git 内部で Node.js の Buffer を使用するためグローバルに注入
+if (typeof globalThis.Buffer === 'undefined') {
+  globalThis.Buffer = Buffer;
+}
 
 // パスの先頭にある `/` や `./` を正しく除去して WebContainer 互換にするヘルパー
 function cleanPath(p: string): string {
@@ -211,9 +217,13 @@ export async function isGitRepository(
   container: WebContainer,
 ): Promise<boolean> {
   try {
-    await container.fs.readdir('.git');
+    console.log(await container.fs.readdir('/'));
+    console.log(await container.fs.readFile('.git'));
+    console.log(await container.fs.readdir('.git'));
+    await container.fs.readFile('.git/HEAD');
     return true;
-  } catch {
+  } catch (e) {
+    console.warn(e.stack);
     return false;
   }
 }

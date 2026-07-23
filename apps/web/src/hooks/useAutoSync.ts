@@ -49,11 +49,7 @@ export function useAutoSync(
               typeof filename === 'string'
                 ? filename
                 : new TextDecoder().decode(filename);
-            if (
-              filenameStr.includes('node_modules') ||
-              filenameStr.includes('.git')
-            )
-              return;
+            if (filenameStr.includes('node_modules')) return;
           }
           triggerSync();
         },
