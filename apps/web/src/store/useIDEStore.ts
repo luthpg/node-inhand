@@ -22,6 +22,11 @@ interface IDEState {
   previewUrl: string | null;
   showPreview: boolean;
 
+  // --- Git管理 ---
+  githubToken: string;
+  gitUsername: string;
+  gitEmail: string;
+
   // --- Actions ---
   setContainer: (container: WebContainer) => void;
   setStatus: (status: ContainerStatus, errorMessage?: string | null) => void;
@@ -33,6 +38,11 @@ interface IDEState {
   setPreviewUrl: (url: string | null) => void;
   setShowPreview: (show: boolean) => void;
   resetProject: () => void;
+  setGitCredentials: (credentials: {
+    token?: string;
+    username?: string;
+    email?: string;
+  }) => void;
 }
 
 export const useIDEStore = create<IDEState>((set, get) => ({
@@ -50,6 +60,10 @@ export const useIDEStore = create<IDEState>((set, get) => ({
 
   previewUrl: null,
   showPreview: false,
+
+  githubToken: '',
+  gitUsername: 'WebIDE User',
+  gitEmail: 'user@webide.local',
 
   // WebContainer の設定
   setContainer: (container) => set({ container, status: 'ready' }),
@@ -107,4 +121,12 @@ export const useIDEStore = create<IDEState>((set, get) => ({
       previewUrl: null,
       showPreview: false,
     }),
+
+  // Git認証情報セット
+  setGitCredentials: ({ token, username, email }) =>
+    set((state) => ({
+      githubToken: token !== undefined ? token : state.githubToken,
+      gitUsername: username !== undefined ? username : state.gitUsername,
+      gitEmail: email !== undefined ? email : state.gitEmail,
+    })),
 }));
