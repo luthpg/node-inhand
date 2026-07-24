@@ -81,6 +81,44 @@ function formatDate(timestamp: number): string {
   });
 }
 
+/**
+ * WebContainer 内に TypeScript Language Server をグローバルインストールする関数
+ * (プロジェクト完了前に1度だけ実行され、既に存在する場合はスキップ)
+ */
+async function ensureGlobalLspInstalled(
+  container: WebContainer,
+  setLoadingMessage: (msg: string) => void,
+) {
+  try {
+    // 1. 既にグローバルインストール済みかチェック
+    const checkProcess = await container.spawn('typescript-language-server', [
+      '--version',
+    ]);
+    const exitCode = await checkProcess.exit;
+
+    if (exitCode === 0) {
+      // 既にインストール済みであればスキップ
+      return;
+    }
+  } catch {
+    // コマンドが存在せずエラーになった場合はインストールへ進む
+  }
+
+  // 2. グローバルに LSP と TypeScript をインストール
+  setLoadingMessage('TypeScript 言語サーバー (LSP) をグローバル準備中...');
+  try {
+    const installProcess = await container.spawn('npm', [
+      'install',
+      '-g',
+      'typescript-language-server',
+      'typescript',
+    ]);
+    await installProcess.exit;
+  } catch (error) {
+    console.error('Failed to install global TypeScript LSP:', error);
+  }
+}
+
 export function ProjectInitializer({
   container,
   onComplete,
@@ -115,6 +153,8 @@ export function ProjectInitializer({
       await clearVfs(container);
       const restored = await restoreVfsFromOpfs(container, project.projectId);
       if (restored) {
+        // エディタ起動前に LSP をセットアップ
+        await ensureGlobalLspInstalled(container, setLoadingMessage);
         onComplete(project.projectId, project.projectName);
       } else {
         alert('プロジェクトの復元に失敗しました。');
@@ -159,6 +199,10 @@ export function ProjectInitializer({
       }
 
       await saveVfsToOpfs(container, projectId, projectName);
+
+      // エディタ起動前に LSP をセットアップ
+      await ensureGlobalLspInstalled(container, setLoadingMessage);
+
       onComplete(projectId, projectName);
     } catch (error) {
       console.error(error);
@@ -198,6 +242,10 @@ export function ProjectInitializer({
       const projectName = cleanRepo.split('/').pop() || cleanRepo;
 
       await saveVfsToOpfs(container, projectId, projectName);
+
+      // エディタ起動前に LSP をセットアップ
+      await ensureGlobalLspInstalled(container, setLoadingMessage);
+
       onComplete(projectId, projectName);
     } catch (error) {
       console.error(error);

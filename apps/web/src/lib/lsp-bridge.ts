@@ -5,7 +5,6 @@ export class WebContainerLSPTransport {
   private writer: WritableStreamDefaultWriter<string>;
   private buffer: Uint8Array = new Uint8Array(0);
 
-  // クライアント側から登録されるコールバック
   public onmessage: ((data: string) => void) | null = null;
   public onerror: ((error: Error) => void) | null = null;
   public onclose: (() => void) | null = null;
@@ -16,7 +15,6 @@ export class WebContainerLSPTransport {
     this.startListening();
   }
 
-  // CodeMirror (LSP Client) から呼ばれる送信メソッド
   public send(message: string) {
     const encodedMessage = new TextEncoder().encode(message);
     const header = `Content-Length: ${encodedMessage.length}\r\n\r\n`;
@@ -25,13 +23,16 @@ export class WebContainerLSPTransport {
   }
 
   public close() {
-    this.writer.close();
-    this.process.kill();
+    try {
+      this.writer.close();
+      this.process.kill();
+    } catch {
+      // 既に終了している場合は無視
+    }
     if (this.onclose) this.onclose();
   }
 
   private startListening() {
-    // WebContainerのstdoutからLSPの応答を読み取る
     this.process.output
       .pipeTo(
         new WritableStream({
@@ -41,7 +42,6 @@ export class WebContainerLSPTransport {
                 ? new TextEncoder().encode(chunk)
                 : chunk;
 
-            // バッファの結合
             const newBuffer = new Uint8Array(
               this.buffer.length + chunkBytes.length,
             );
@@ -61,43 +61,53 @@ export class WebContainerLSPTransport {
   }
 
   private processBuffer() {
-    while (true) {
-      const headerText = new TextDecoder('latin1').decode(this.buffer);
-      const headerEndIndex = headerText.indexOf('\r\n\r\n');
-      if (headerEndIndex === -1) break;
+    while (this.buffer.length > 0) {
+      // バッファ内で \r\n\r\n のバイト列を探す
+      let headerEndIndex = -1;
+      for (let i = 0; i < this.buffer.length - 3; i++) {
+        if (
+          this.buffer[i] === 13 && // \r
+          this.buffer[i + 1] === 10 && // \n
+          this.buffer[i + 2] === 13 && // \r
+          this.buffer[i + 3] === 10 // \n
+        ) {
+          headerEndIndex = i;
+          break;
+        }
+      }
 
-      const headerPart = headerText.slice(0, headerEndIndex);
-      const contentLengthMatch = headerPart.match(/Content-Length:\s*(\d+)/i);
+      if (headerEndIndex === -1) break; // ヘッダー終端がまだ揃っていない
+
+      const headerBytes = this.buffer.slice(0, headerEndIndex);
+      const headerText = new TextDecoder('utf-8').decode(headerBytes);
+      const contentLengthMatch = headerText.match(/Content-Length:\s*(\d+)/i);
 
       if (!contentLengthMatch) {
-        // LSPヘッダー以外の不要なログ（npxの出力等）をスキップ
-        const headerByteLength = new TextEncoder().encode(
-          `${headerPart}\r\n\r\n`,
-        ).length;
-        this.buffer = this.buffer.slice(headerByteLength);
+        // Content-Length が無い雑音ログ（npxメッセージ等）はスキップして捨てる
+        this.buffer = this.buffer.slice(headerEndIndex + 4);
         continue;
       }
 
       const contentLength = parseInt(contentLengthMatch[1], 10);
-      const headerByteLength = new TextEncoder().encode(
-        `${headerPart}\r\n\r\n`,
-      ).length;
+      const totalPacketLength = headerEndIndex + 4 + contentLength;
 
-      // 受信バイト数が足りない場合は次のチャンクを待つ
-      if (this.buffer.length < headerByteLength + contentLength) {
-        break;
+      if (this.buffer.length < totalPacketLength) {
+        break; // ペイロードのバイト数が足りないので次の受信を待つ
       }
 
-      // ボディ（ペイロード）の抽出
-      const messageBytes = this.buffer.slice(
-        headerByteLength,
-        headerByteLength + contentLength,
+      const bodyBytes = this.buffer.slice(
+        headerEndIndex + 4,
+        totalPacketLength,
       );
-      this.buffer = this.buffer.slice(headerByteLength + contentLength);
+      this.buffer = this.buffer.slice(totalPacketLength);
 
-      const message = new TextDecoder('utf-8').decode(messageBytes);
+      const message = new TextDecoder('utf-8').decode(bodyBytes);
       if (this.onmessage) {
-        this.onmessage(message);
+        try {
+          this.onmessage(message);
+        } catch (e) {
+          console.error('Error in LSP onmessage handler:', e);
+        }
       }
     }
   }
